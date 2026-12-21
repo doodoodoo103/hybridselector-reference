@@ -18,21 +18,21 @@ class MoEOutput:
     logits: Tensor                  # [B, C]
     selection: SelectionOutput
     expert_indices: Tensor          # [B, 2]
-    routing_probabilities: Tensor   # [B, 4], top-2 이전 soft 확률
+    routing_probabilities: Tensor   # [B, 4], soft probabilities before top-2 selection
 
 
 class HybridSelectorMoE(nn.Module):
     def __init__(self, config: ModelConfig, expert_temperature: float = 1.0, seed: int = 13):
         super().__init__()
         if expert_temperature <= 0:
-            raise ValueError("expert temperature는 양수여야 합니다.")
-        self.expert_temperature = expert_temperature  # tau_exp, token selector의 tau_tok과 별개
+            raise ValueError("Expert temperature must be positive.")
+        self.expert_temperature = expert_temperature  # tau_exp, separate from the token temperature tau_tok
         variant = SelectionConfig("mlp", "relaxed", True, config.lambda_entropy)
         self.selector = TokenSelector(config, variant, seed)
         self.router = nn.Sequential(nn.Linear(config.embedding_dim, config.d_model), nn.GELU(),
                                     nn.Linear(config.d_model, NUM_EXPERTS))
         expert_config = replace(config, num_layers=2)
-        # 예시에서는 각 expert가 자체 input projection을 갖는다.
+        # Each expert has its own input projection.
         self.experts = nn.ModuleList(LightweightEncoder(expert_config) for _ in range(NUM_EXPERTS))
         self.head = nn.Linear(config.d_model, config.num_classes)
 
@@ -44,12 +44,12 @@ class HybridSelectorMoE(nn.Module):
             routing_logits = routing_logits + sample_gumbel(routing_logits)
         probabilities = (routing_logits / self.expert_temperature).softmax(dim=-1)
         top_values, top_experts = routing_logits.topk(TOP_EXPERTS, dim=-1)
-        # 선택된 gamma만 다시 정규화한 값. 추론에서도 tau_exp가 이 가중치에 관여한다.
+        # Renormalize gamma over the selected experts. tau_exp also affects the inference weights.
         weights = (top_values / self.expert_temperature).softmax(dim=-1)
 
         combined = hidden.new_zeros((hidden.size(0), self.head.in_features))
         for expert_id, expert in enumerate(self.experts):
-            # 각 expert는 자신에게 배정된 문서만 처리한다.
+            # Each expert processes only its assigned inputs.
             sample, slot = (top_experts == expert_id).nonzero(as_tuple=True)
             if sample.numel() == 0:
                 continue
@@ -64,8 +64,8 @@ def moe_loss(output: MoEOutput, labels: Tensor, lambda_entropy: float = 1e-3,
     counts = torch.bincount(output.expert_indices.flatten(), minlength=NUM_EXPERTS)
     hard_usage = counts / output.expert_indices.numel()
     mean_prob = output.routing_probabilities.mean(dim=0)
-    # f_i는 hard assignment에서 오고 load-balancing gradient는 p_i로 흐른다.
-    # 둘 다 균등할 때 L_lb는 1이다.
+    # f_i comes from hard assignments. The load-balancing gradient flows through p_i.
+    # L_lb equals 1 when both distributions are uniform.
     balance = NUM_EXPERTS * (hard_usage * mean_prob).sum()
     return (F.cross_entropy(output.logits, labels) + lambda_entropy * output.selection.token_entropy
             + lambda_lb * balance)
@@ -85,9 +85,9 @@ class RoutingDiagnostics:
         self.sample_count += output.expert_indices.size(0)
 
     def summarize(self) -> tuple[Tensor, Tensor, float, float]:
-        """전체 평가 집합의 (hard usage, 평균 soft 확률, entropy, 정규화 entropy)."""
+        """Return hard usage, mean soft probabilities, entropy, and normalized entropy."""
         if self.sample_count == 0:
-            raise ValueError("라우팅 진단에는 평가한 문서가 필요합니다.")
+            raise ValueError("Routing diagnostics require at least one evaluated input.")
         usage = self.assignment_counts / (self.sample_count * TOP_EXPERTS)
         mean_prob = self.probability_sum / self.sample_count
         entropy = -(mean_prob * (mean_prob + EPS).log()).sum().item()

@@ -9,9 +9,9 @@ from data_contract import EmbeddingBatch, SplitBatches, TextExample, require_con
 
 def cache_split(examples: Sequence[TextExample], tokenizer, bert: nn.Module,
                 model_config: ModelConfig, train_config: TrainConfig) -> list[EmbeddingBatch]:
-    """호출자가 준비한 tokenizer와 BERT로 한 split의 캐시를 만든다."""
+    """Cache one split using the tokenizer and BERT provided by the caller."""
     bert.requires_grad_(False)
-    bert.eval()  # 캐시 생성 시 BERT dropout도 끈다.
+    bert.eval()  # Disable BERT dropout during cache generation.
     device = next(bert.parameters()).device
     batches = []
     with torch.no_grad():
@@ -27,7 +27,7 @@ def cache_split(examples: Sequence[TextExample], tokenizer, bert: nn.Module,
             attention = encoder_inputs["attention_mask"].bool()
             content = attention & ~special
             require_content(content)
-            # BERT는 special token을 포함한 정상 attention mask를 받는다.
+            # BERT receives the standard attention mask, which includes special tokens.
             hidden = bert(**encoder_inputs).last_hidden_state.detach()  # [B, L, D]
             batches.append(EmbeddingBatch(
                 embeddings=hidden, attention_mask=attention, content_mask=content,
@@ -39,7 +39,7 @@ def cache_split(examples: Sequence[TextExample], tokenizer, bert: nn.Module,
 
 def cache_splits(splits: dict[str, list[TextExample]], tokenizer, bert: nn.Module,
                  model_config: ModelConfig, train_config: TrainConfig) -> SplitBatches:
-    # split 간에 BERT를 공유하되, 각 캐시는 독립적으로 생성한다.
+    # Reuse BERT across the splits and build each split cache independently.
     batches = SplitBatches(**{
         name: cache_split(splits[name], tokenizer, bert, model_config, train_config)
         for name in ("train", "validation", "test")

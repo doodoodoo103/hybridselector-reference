@@ -39,7 +39,7 @@ def build_comparison_models(config: ModelConfig) -> dict[str, Callable[[int], nn
 def describe_accuracy_cost_comparison(split_batches: SplitBatches, model_config: ModelConfig,
                                       train_config: TrainConfig, *,
                                       measure_cached: bool = False) -> list[ComparisonRecord]:
-    """동일 캐시를 쓰는 7개 모델을 비교한다. 호출할 때만 학습한다."""
+    """Compare seven models on the same cache. Training starts when this function is called."""
     split_batches.validate()
     records = []
     for name, factory in build_comparison_models(model_config).items():
@@ -52,6 +52,6 @@ def describe_accuracy_cost_comparison(split_batches: SplitBatches, model_config:
                 record.cached_ms_per_sample = timing.ms_per_sample
                 record.wall_clock_samples_per_second = timing.wall_clock_samples_per_second
             records.append(record)
-    # Mean+MLP와 비교할 때는 정확도 요구와 비용을 함께 본다. 토큰 감소율은 FLOPs 감소율과 다르다.
-    # Cached 속도는 BERT 포함 end-to-end 속도를 추정하지 않는다.
+    # Compare accuracy and cost together. Scoring remains a cost even after reducing the token count.
+    # Cached timings start after BERT embeddings are available.
     return records

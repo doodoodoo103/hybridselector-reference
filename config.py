@@ -37,10 +37,10 @@ class SelectionConfig:
 
     def __post_init__(self) -> None:
         if self.scorer_kind not in {"linear", "mlp"}:
-            raise ValueError(f"알 수 없는 scorer: {self.scorer_kind}")
+            raise ValueError(f"Unknown scorer: {self.scorer_kind}")
         if self.selection_kind not in {"attention", "relaxed"}:
-            raise ValueError(f"알 수 없는 선택 방식: {self.selection_kind}")
+            raise ValueError(f"Unknown selection method: {self.selection_kind}")
         if self.selection_kind == "attention" and self.use_gumbel:
-            raise ValueError("AttentionTopK는 결정적 선택만 지원합니다.")
+            raise ValueError("AttentionTopK supports deterministic selection only.")
         if self.lambda_entropy < 0:
-            raise ValueError("entropy 가중치는 음수가 될 수 없습니다.")
+            raise ValueError("The entropy weight must be nonnegative.")

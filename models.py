@@ -16,7 +16,7 @@ class ClassificationOutput:
 
 
 def masked_mean(hidden: Tensor, valid: Tensor) -> Tensor:
-    # padding까지 분모에 넣으면 짧은 문서의 표현이 작아진다.
+    # Divide by the number of valid tokens so padding does not dilute the mean.
     return hidden.masked_fill(~valid.unsqueeze(-1), 0).sum(dim=1) / valid.sum(dim=1, keepdim=True)
 
 
@@ -24,7 +24,7 @@ class LightweightEncoder(nn.Module):
     def __init__(self, config: ModelConfig):
         super().__init__()
         self.projection = nn.Linear(config.embedding_dim, config.d_model)
-        # 일반적인 PyTorch post-norm 구성을 이 예시의 기본값으로 사용한다.
+        # Use the standard PyTorch post-norm Transformer configuration.
         layer = nn.TransformerEncoderLayer(
             config.d_model, config.num_heads, config.d_ff, config.dropout,
             activation="gelu", batch_first=True,
@@ -33,8 +33,8 @@ class LightweightEncoder(nn.Module):
 
     def forward(self, hidden: Tensor, valid: Tensor) -> Tensor:
         require_content(valid)
-        # BERT H에 위치 문맥이 이미 반영돼 있으므로 새 위치 임베딩을 더하지 않는다.
-        # PyTorch에서는 반대로 True인 key가 무시된다.
+        # Frozen BERT embeddings already encode the original positional context.
+        # PyTorch ignores keys where the padding mask is True.
         encoded = self.transformer(self.projection(hidden), src_key_padding_mask=~valid)
         return masked_mean(encoded, valid)  # [B, d_model]
 
@@ -64,17 +64,17 @@ class FixedTokenDownstream(FullTokenDownstream):
     def __init__(self, config: ModelConfig, kind: str, seed: int = 13):
         super().__init__(config)
         if kind not in {"random", "first_k", "fixed_pooling"}:
-            raise ValueError(f"알 수 없는 고정 선택 방식: {kind}")
+            raise ValueError(f"Unknown fixed selection method: {kind}")
         self.kind, self.seed, self.budget = kind, seed, config.token_budget
 
     def forward(self, batch: EmbeddingBatch) -> ClassificationOutput:
         require_content(batch.content_mask)
         values, masks = [], []
         for hidden, valid, example_id in zip(batch.embeddings, batch.content_mask, batch.example_ids):
-            content = hidden[valid]  # [L_i, D], 원문 순서
+            content = hidden[valid]  # [L_i, D], in source order
             count = min(self.budget, len(content))
             if self.kind == "fixed_pooling":
-                # 균등한 연속 구간의 길이는 최대 하나만 차이 난다.
+                # Consecutive windows differ in size by at most one token.
                 segments = torch.tensor_split(content, count, dim=0)
                 kept = torch.stack([segment.mean(dim=0) for segment in segments])
             elif self.kind == "random":
@@ -92,7 +92,7 @@ class FixedTokenDownstream(FullTokenDownstream):
 
 class LearnedTokenDownstream(FullTokenDownstream):
     def __init__(self, config: ModelConfig, variant: SelectionConfig, seed: int = 13):
-        # Encoder와 head를 먼저 초기화해 같은 seed의 scorer 변경이 초기값을 바꾸지 않게 한다.
+        # Initialize the encoder and head first to match their initial weights across scorers.
         super().__init__(config)
         self.selector = TokenSelector(config, variant, seed)
         self.lambda_entropy = variant.lambda_entropy

@@ -30,14 +30,14 @@ def build_ablation_variants(config: ModelConfig) -> dict[str, SelectionConfig]:
 
 def describe_scorer_ablation(split_batches: SplitBatches, model_config: ModelConfig,
                              train_config: TrainConfig) -> list[AblationRecord]:
-    """Scorer, relaxation, Gumbel과 entropy 통제를 같은 데이터와 구조로 비교한다."""
+    """Compare scorers, relaxation, Gumbel noise, and entropy on shared data and architecture."""
     split_batches.validate()
     records = []
     for name, variant in build_ablation_variants(model_config).items():
         factory = partial(LearnedTokenDownstream, model_config, variant)
         for seed in train_config.seeds:
-            # 각 run에서 모델과 optimizer를 새로 만든다. Gumbel은 별도 RNG를 쓴다.
+            # Each run creates a new model and optimizer. Gumbel sampling uses a separate RNG.
             _, test = fit_and_test(factory, seed, split_batches, train_config)
             records.append(AblationRecord(name, variant, seed, test.accuracy, test.macro_f1))
-    # MLP Attention과 MLP No-Gumbel은 학습 방식과 선택 임베딩의 가중치가 함께 달라진다.
+    # MLP AttentionTopK and MLP No-Gumbel differ in both gradient path and embedding weights.
     return records
